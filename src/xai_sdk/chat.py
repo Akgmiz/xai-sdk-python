@@ -304,6 +304,19 @@ def _replay_tool_call_id(output_message: chat_pb2.CompletionMessage) -> Optional
     return None
 
 
+def _parse_tool_arguments(arguments: str) -> Any:
+    """Parse tool call arguments for telemetry, falling back to the raw string.
+
+    Telemetry must never fail the request. Models can emit arguments that are empty
+    (tools that take no arguments) or that are not valid JSON, and neither should
+    raise while building span attributes.
+    """
+    try:
+        return json.loads(arguments)
+    except (TypeError, ValueError):
+        return arguments
+
+
 class BaseChat(ProtoDecorator[chat_pb2.GetCompletionsRequest]):
     """Utility class for simplifying the interaction with Chat requests and responses."""
 
@@ -555,7 +568,7 @@ class BaseChat(ProtoDecorator[chat_pb2.GetCompletionsRequest]):
                                 "type": "function",
                                 "function": {
                                     "name": tool_call.function.name,
-                                    "arguments": json.loads(tool_call.function.arguments),
+                                    "arguments": _parse_tool_arguments(tool_call.function.arguments),
                                 },
                             }
                             for tool_call in message.tool_calls
@@ -624,7 +637,7 @@ class BaseChat(ProtoDecorator[chat_pb2.GetCompletionsRequest]):
                             "type": "function",
                             "function": {
                                 "name": tool_call.function.name,
-                                "arguments": json.loads(tool_call.function.arguments),
+                                "arguments": _parse_tool_arguments(tool_call.function.arguments),
                             },
                         }
                         for tool_call in response.tool_calls

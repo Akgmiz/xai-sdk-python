@@ -2300,3 +2300,60 @@ def test_chat_compact_then_continue(client: Client):
     assert response.content == "Hello, this is a test response!"
     # compaction message + new user message
     assert len(chat.messages) == 2
+
+
+def test_span_prompt_attributes_tolerate_unparseable_tool_arguments(client: Client):
+    """Telemetry is a side path: a tool call with empty arguments must not break attribute building."""
+    chat = client.chat.create(model="grok-3-latest")
+    chat.append(user("What time is it?"))
+    message = chat_pb2.Message(role=chat_pb2.ROLE_ASSISTANT)
+    message.tool_calls.add(id="call-1", function=chat_pb2.FunctionCall(name="get_time", arguments=""))
+    chat.append(message)
+
+    attributes = chat._make_span_request_attributes()
+
+    tool_calls = json.loads(attributes["gen_ai.prompt.1.tool_calls"])
+    assert tool_calls[0]["function"]["name"] == "get_time"
+    assert tool_calls[0]["function"]["arguments"] == ""
+
+
+def test_span_response_attributes_tolerate_unparseable_tool_arguments(client: Client):
+    chat = client.chat.create(model="grok-3-latest")
+    chat.append(user("What time is it?"))
+    proto = chat_pb2.GetChatCompletionResponse(
+        outputs=[
+            chat_pb2.CompletionOutput(
+                index=0,
+                message=chat_pb2.CompletionMessage(
+                    role=chat_pb2.ROLE_ASSISTANT,
+                    tool_calls=[
+                        chat_pb2.ToolCall(
+                            id="call-1",
+                            function=chat_pb2.FunctionCall(name="get_time", arguments=""),
+                        )
+                    ],
+                ),
+            )
+        ]
+    )
+
+    attributes = chat._make_span_response_attributes([Response(proto, 0)])
+
+    tool_calls = json.loads(attributes["gen_ai.completion.0.tool_calls"])
+    assert tool_calls[0]["function"]["arguments"] == ""
+
+
+def test_span_attributes_still_parse_valid_tool_arguments(client: Client):
+    chat = client.chat.create(model="grok-3-latest")
+    chat.append(user("What is the weather in London?"))
+    message = chat_pb2.Message(role=chat_pb2.ROLE_ASSISTANT)
+    message.tool_calls.add(
+        id="call-1",
+        function=chat_pb2.FunctionCall(name="get_weather", arguments='{"city": "London"}'),
+    )
+    chat.append(message)
+
+    attributes = chat._make_span_request_attributes()
+
+    tool_calls = json.loads(attributes["gen_ai.prompt.1.tool_calls"])
+    assert tool_calls[0]["function"]["arguments"] == {"city": "London"}
